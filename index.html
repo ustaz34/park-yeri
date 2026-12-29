@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Park yeri</title>
+<meta name="apple-mobile-web-app-title" content="Park yeri">
+<meta name="theme-color" content="#0b4ea2">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230b4ea2'/%3E%3Cpath d='M22 52V12h13a13 13 0 0 1 0 26h-5v14zm8-21h5a6 6 0 0 0 0-12h-5z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1626);--ink:light-dark(#0d1a2b,#eef4fc);--soft:light-dark(#e8f0fb,#17263d);--mut:light-dark(#4a5a70,#a9b8cc);--blue:#0b4ea2;--link:light-dark(#0b4ea2,#8fc0ff);--err:light-dark(#a31515,#ff9d9d)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--blue);color:#fff;padding:20px 16px 22px}
+.in,main{max-width:620px;margin:auto}main{padding:16px}
+h1{font-size:32px;line-height:1.05;margin:0 0 14px}h2{font-size:26px;line-height:1.15;margin:0 0 4px;overflow-wrap:anywhere}h3{font-size:18px;margin:22px 0 8px}
+label{display:block;font-size:15px;margin-bottom:6px}
+button,.btn{font:inherit;font-weight:700;border:0;border-radius:12px;min-height:56px;padding:12px 16px;cursor:pointer;display:flex;align-items:center;justify-content:center;text-align:center;text-decoration:none;width:100%}
+input{font:inherit;width:100%;min-height:52px;border:0;border-radius:12px;padding:10px 14px;background:#fff;color:#0d1a2b}
+input::placeholder{color:#5a6a7e}
+:focus-visible{outline:3px solid #ffb800;outline-offset:2px}
+#go{background:#fff;color:var(--blue);font-size:23px;min-height:76px;margin-top:12px}
+#go:disabled{opacity:.75}
+.pri{background:var(--blue);color:#fff;font-size:20px;min-height:66px}.sec{background:var(--soft);color:var(--ink)}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+#msg{margin:0 0 12px;min-height:1.4em}#msg.err{color:var(--err);font-weight:600}
+#map{height:240px;border-radius:12px;margin-top:16px;background:var(--soft);z-index:0}
+.mut{color:var(--mut);font-size:15px;margin:4px 0 14px}
+ul{list-style:none;margin:0;padding:0}li{border-top:1px solid var(--soft)}
+li>button{background:none;color:var(--ink);justify-content:space-between;text-align:left;font-weight:600;gap:12px;padding:10px 0}
+li small{display:block;font-weight:400;color:var(--mut);font-size:14px}li span:last-child{flex:none;color:var(--link)}
+li.dolu{opacity:.55}li.dolu b{text-decoration:line-through}
+.pin{background:var(--blue);color:#fff;border:2px solid #fff;border-radius:7px;font:700 14px/22px system-ui;text-align:center}.pin.on{background:#c2410c}
+[hidden]{display:none!important}
+</style></head><body>
+<header><div class="in"><h1>Park yeri bul</h1>
+<form id="f"><label for="q">Nereye gidiyorsun? Boş bırakırsan bulunduğun yerin çevresine bakar.</label>
+<input id="q" autocomplete="off" enterkeyhint="search" placeholder="Örnek: Bahariye Caddesi, Kadıköy">
+<button id="go">Beni ara sokağa götür</button></form></div></header>
+<main>
+<p id="msg" role="status" aria-live="polite">Basınca en uygun ara sokağı seçer ve Google Haritalar'da tarifi açar.</p>
+<section id="res" hidden>
+<h2 id="ad"></h2><p class="mut" id="neden"></p>
+<a class="btn pri" id="tarif">Tarifi aç</a>
+<div class="row"><button class="sec" id="dolu">Dolu, sıradaki</button><button class="sec" id="buldum">Yer buldum</button></div>
+<div id="map"></div>
+<h3>Sıradaki sokaklar</h3><ul id="sok"></ul>
+<div id="otoSec" hidden><h3>Yakındaki otoparklar ve ücretli yerler</h3><ul id="oto"></ul></div>
+<p class="mut">Sokaktaki boş yer canlı görülemez; bunlar ihtimali yüksek yerlerdir. Park etmeden önce tabelaya bak, kaldırıma ve garaj önüne çekme.</p>
+</section>
+<section id="kay" hidden><h3>Yer bulduğun noktalar</h3><ul id="kayL"></ul></section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" async></script>
+<script>
+{
+const ISIMSIZ='İsimsiz ara sokak', $=i=>document.getElementById(i), R=700;
+const SERVERS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
+let S=null, map=null, layer=null;           // S: son arama
+let spots=load('spots',[]);                 // yer bulunan noktalar
+
+const dist=(a,b)=>{const k=Math.PI/180,x=(b.lon-a.lon)*k*Math.cos((a.lat+b.lat)/2*k),y=(b.lat-a.lat)*k;return Math.hypot(x,y)*6371000};
+const walk=m=>Math.max(1,Math.round(m*1.3/80));
+const nav=p=>`https://www.google.com/maps/dir/?api=1&destination=${p.lat.toFixed(6)},${p.lon.toFixed(6)}&travelmode=driving&dir_action=navigate`;
+const say=(t,err)=>{$('msg').textContent=t;$('msg').className=err?'err':''};
+const get=async(u,o={},ms=15000)=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);try{const r=await fetch(u,{...o,signal:c.signal});if(!r.ok)throw Error(r.status);return await r.json()}finally{clearTimeout(t)}};
+
+const NOPE=/^(no|private|permit|delivery|customers)$/;
+const NOPARK=/^(no|no_parking|no_stopping|no_standing|separate)$/;
+const YESPARK=/^(lane|street_side|half_on_kerb|parallel|diagonal|perpendicular|yes)$/;
+// Etiketlerden park durumu: -1 yasak, 0 bilinmiyor, 1 park var
+function parkTag(t){
+  const side=s=>t['parking:'+s]??t['parking:lane:'+s], both=side('both'), l=both??side('left'), r=both??side('right');
+  if([l,r].some(v=>YESPARK.test(v??'')))return 1;
+  return NOPARK.test(l??'')&&NOPARK.test(r??'')?-1:0;
+}
+const closed=t=>[t.access,t.vehicle,t.motor_vehicle,t.motorcar].some(v=>NOPE.test(v??''));
+
+function rate({lat,lon,ad,len,dm,ns,pt},c){
+  const p={lat,lon},d=dist(p,c),mine=spots.some(x=>dist(p,x)<80);
+  const score=40*Math.min(len,250)/250+25*Math.min(dm,150)/150-45*d/R-Math.min(24,ns*4)+(pt?25:0)+(mine?30:0)-(ad?0:8);
+  const why=[`${walk(d)} dk yürüme`];
+  if(mine)why.push('daha önce burada yer buldun');
+  if(pt)why.push('yol kenarı park işaretli');
+  if(dm>=100)why.push('ana caddeden uzak');
+  if(!ns)why.push('çevresinde dükkân az');
+  if(len>=180)why.push('uzun sokak');
+  return{lat,lon,ad:ad||ISIMSIZ,score,why:why.join(', ')};
+}
+function pick(out){
+  const l=[];out.sort((a,b)=>b.score-a.score);
+  for(const s of out){if(l.length===10)break;if(l.every(x=>dist(x,s)>90&&(x.ad!==s.ad||s.ad===ISIMSIZ)))l.push(s)}
+  return l;
+}
+const lot=(p,ad,fee,kap,d)=>({lat:p.lat,lon:p.lon,d,ad:ad||'Otopark',why:[`${walk(d)} dk yürüme`,['','ücretsiz','ücretli'][fee],kap?'kapalı':''].filter(Boolean).join(', ')});
+const nearest=l=>l.filter(x=>x.d<=1000).sort((a,b)=>a.d-b.d).slice(0,6);
+// Hazır İstanbul verisi: sayfa açılırken bir kez iner
+let D=null;const veri=()=>D??=get('data.json',{},25000).catch(e=>{D=null;throw e});veri().catch(()=>{});
+async function hazir(c){
+  const j=await veri(),[a,b,e,f]=j.kutu;
+  if(c.lat<a+.009||c.lat>e-.009||c.lon<b+.012||c.lon>f-.012)return null;
+  const s=j.s,p=j.p,out=[],o=[];
+  for(let i=0;i<s.length;i+=7){const q={lat:s[i]/1e5,lon:s[i+1]/1e5};if(Math.abs(q.lat-c.lat)<.0065&&dist(q,c)<=R)out.push(rate({...q,ad:j.ad[s[i+2]],len:s[i+3],dm:s[i+4],ns:s[i+5],pt:s[i+6]},c))}
+  for(let i=0;i<p.length;i+=5){const q={lat:p[i]/1e5,lon:p[i+1]/1e5};o.push(lot(q,j.ad[p[i+2]],p[i+3],p[i+4],dist(q,c)))}
+  return{sok:pick(out),oto:nearest(o)};
+}
+// Hazır alanın dışında kalan ilçeler için canlı sorgu
+async function canli(c){const els=await osm(c).catch(async()=>{say('Sunucu yoğun, bir kez daha deneniyor…');await new Promise(r=>setTimeout(r,2500));return osm(c)});return{sok:streets(els,c),oto:lots(els,c)}}
+function streets(els,c){
+  const mains=[],shops=[],out=[];
+  for(const e of els){
+    const h=e.tags?.highway;
+    if(e.type==='way'&&/^(motorway|trunk|primary|secondary|tertiary)(_link)?$/.test(h??''))mains.push(...e.geometry);
+    if(e.type==='node')shops.push(e);
+  }
+  for(const e of els){
+    const t=e.tags??{};
+    if(e.type!=='way'||!/^(residential|living_street|unclassified)$/.test(t.highway??''))continue;
+    if(closed(t)||(t.tunnel??'no')!=='no'||(t.bridge??'no')!=='no'||parseFloat(t.width)<5)continue;
+    const pt=parkTag(t); if(pt<0)continue;
+    // Sokağın arama alanı içindeki kısmı ve onun orta noktası
+    const seg=[];let len=0;
+    for(let i=1;i<e.geometry.length;i++){const a=e.geometry[i-1],b=e.geometry[i];if(dist(a,c)<=R&&dist(b,c)<=R){const d=dist(a,b);seg.push([a,b,d]);len+=d}}
+    if(len<50)continue;
+    let half=len/2,p;
+    for(const[a,b,d]of seg){if(half<=d){const f=d?half/d:0;p={lat:a.lat+(b.lat-a.lat)*f,lon:a.lon+(b.lon-a.lon)*f};break}half-=d}
+    if(!p)continue;
+    const dm=mains.reduce((m,x)=>Math.min(m,dist(p,x)),999),ns=shops.reduce((n,x)=>n+(dist(p,x)<45),0);
+    out.push(rate({...p,ad:t.name,len,dm,ns,pt},c));
+  }
+  return pick(out);
+}
+function lots(els,c){
+  return nearest(els.filter(e=>e.tags?.amenity==='parking'&&!closed(e.tags)&&!/^(street_side|lane)$/.test(e.tags.parking??'')).map(e=>{
+    const p=e.center??(e.bounds?{lat:(e.bounds.minlat+e.bounds.maxlat)/2,lon:(e.bounds.minlon+e.bounds.maxlon)/2}:e),t=e.tags;
+    return lot(p,t.name,t.fee==='no'?1:t.fee==='yes'?2:0,/underground|multi-storey/.test(t.parking??''),dist(p,c));
+  }));
+}
+// Sunucular sırayla devreye girer, ilk cevap veren kullanılır
+async function osm(c){
+  const a=`${c.lat.toFixed(5)},${c.lon.toFixed(5)}`;
+  const q=`[out:json][timeout:20];(way(around:${R},${a})[highway~"^(motorway|trunk|primary|secondary|tertiary|residential|living_street|unclassified)"];nwr(around:1000,${a})[amenity=parking];node(around:${R},${a})[shop];node(around:${R},${a})[amenity~"^(restaurant|cafe|fast_food|bank|school|hospital)$"];);out tags geom qt;`;
+  let done=false;
+  const tries=SERVERS.map(async(u,i)=>{
+    await new Promise(r=>setTimeout(r,i*3500)); if(done)throw Error('gerek yok');
+    const j=await get(u,{method:'POST',body:new URLSearchParams({data:q})},22000);
+    if(!Array.isArray(j.elements)||j.remark&&/error|timed out/i.test(j.remark))throw Error('eksik cevap');
+    done=true;return j.elements;
+  });
+  return Promise.any(tries);
+}
+async function ispark(c){
+  const j=await get('https://api.ibb.gov.tr/ispark/Park',{},9000);
+  return j.map(x=>({lat:+x.lat,lon:+x.lng,ad:'İSPARK '+x.parkName,bos:+x.emptyCapacity,open:x.isOpen,yol:x.parkType==='YOL ÜSTÜ'})).map(x=>({...x,d:dist(x,c)}))
+   .filter(x=>x.d<=1200&&x.bos>0&&x.open!==0).sort((a,b)=>a.d-b.d).slice(0,5)
+   .map(x=>({...x,why:`${walk(x.d)} dk yürüme, ${x.yol?'yol üstü, ':''}şu an ${x.bos} boş yer`}));
+}
+const locate=()=>new Promise((ok,no)=>{
+  if(!navigator.geolocation)return no(Error('Bu tarayıcı konum vermiyor. Yukarıya gideceğin yeri yaz.'));
+  navigator.geolocation.getCurrentPosition(p=>ok({lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy}),
+   e=>no(Error(e.code===1?'Konum izni kapalı. Tarayıcıda izin ver ya da yukarıya gideceğin yeri yaz.':'Konumun alınamadı. Tekrar dene ya da yukarıya gideceğin yeri yaz.')),{enableHighAccuracy:true,timeout:12000,maximumAge:15000});
+});
+async function geocode(q){
+  let hata=0;
+  const ara=async f=>{try{return await f()}catch{hata++;return null}};
+  const r=await ara(async()=>{const j=await get('https://nominatim.openstreetmap.org/search?'+new URLSearchParams({q,format:'json',limit:1,countrycodes:'tr','accept-language':'tr',viewbox:'27.95,41.6,29.95,40.78',bounded:1}),{},7000);return j[0]&&{lat:+j[0].lat,lon:+j[0].lon,ad:j[0].display_name.split(',').slice(0,2).join(',')}})
+   ??await ara(async()=>{const j=await get('https://photon.komoot.io/api/?'+new URLSearchParams({q,limit:1,bbox:'27.95,40.78,29.95,41.6'}),{},7000),f=j.features[0];return f&&{lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0],ad:[f.properties.name,f.properties.district||f.properties.city].filter(Boolean).join(', ')}});
+  if(r)return r;
+  throw Error(hata===2?'Adres aranamadı. İnterneti kontrol edip tekrar dene.':'Bu yeri İstanbul\'da bulamadım. Sokak ve ilçe adıyla dene.');
+}
+
+const cur=()=>S?.sok[S.i];
+function li(x,no,fn,right,cls){const l=document.createElement('li'),b=document.createElement('button'),a=document.createElement('span'),n=document.createElement('b'),s=document.createElement('small'),r=document.createElement('span');n.textContent=(no?no+'. ':'')+x.ad;s.textContent=x.why;a.append(n,s);r.textContent=right;b.append(a,r);b.onclick=fn;l.append(b);if(cls)l.className=cls;return l}
+function draw(){
+  $('kay').hidden=!spots.length;
+  $('kayL').replaceChildren(...spots.map((x,i)=>li({ad:x.ad,why:new Date(x.t).toLocaleString('tr-TR',{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'})},0,()=>{spots.splice(i,1);save('spots',spots);draw()},'Sil')));
+  $('res').hidden=!S; if(!S)return;
+  const p=cur();
+  $('ad').textContent=p.ad;$('neden').textContent=p.why;$('tarif').href=nav(p);
+  $('sok').replaceChildren(...S.sok.map((x,i)=>li(x,i+1,()=>{S.i=i;x.dolu=false;go()},x.dolu?'Dolu':'Git',x.dolu?'dolu':'')));
+  $('otoSec').hidden=!S.oto.length;
+  $('oto').replaceChildren(...S.oto.map(x=>li(x,0,()=>{location.href=nav(x)},'Git')));
+  mapDraw();
+}
+function mapDraw(){
+  if(!window.L){$('map').hidden=true;return}
+  $('map').hidden=false;
+  if(!map){map=L.map('map',{scrollWheelZoom:false});L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);layer=L.layerGroup().addTo(map)}
+  layer.clearLayers();
+  L.circleMarker([S.c.lat,S.c.lon],{radius:8,color:'#fff',weight:3,fillColor:'#111',fillOpacity:1}).addTo(layer);
+  S.sok.forEach((x,i)=>L.marker([x.lat,x.lon],{title:x.ad,zIndexOffset:i===S.i?999:0,icon:L.divIcon({className:'pin'+(i===S.i?' on':''),html:String(i+1),iconSize:[26,26]})}).on('click',()=>{S.i=i;keep();draw()}).addTo(layer));
+  map.fitBounds([[S.c.lat,S.c.lon],...S.sok.map(x=>[x.lat,x.lon])],{padding:[24,24]});
+}
+const keep=()=>save('son',S);
+function go(){keep();draw();say('Google Haritalar açılıyor. Açılmazsa "Tarifi aç"a bas.');location.href=nav(cur())}
+
+$('f').onsubmit=async e=>{
+  e.preventDefault();const b=$('go'),q=$('q').value.trim();b.disabled=true;
+  try{
+    say(q?'Adres aranıyor…':'Konumun alınıyor…');
+    const c=q?await geocode(q):await locate();
+    say('Çevredeki sokaklara bakılıyor…');
+    const live=ispark(c).catch(()=>[]);
+    let v;try{v=await hazir(c).catch(()=>null)??await canli(c)}catch{throw Error('Harita verisi alınamadı. İnterneti kontrol edip tekrar dene.')}
+    const{sok,oto}=v;
+    if(!sok.length){
+      if(!oto.length)throw Error('Yakında uygun ara sokak bulamadım. Biraz ilerleyip tekrar dene.');
+      sok.push({...oto[0],why:'Uygun ara sokak yok, en yakın otopark. '+oto[0].why});
+    }
+    const mine=S={c,sok,oto,i:0,t:Date.now()};
+    live.then(l=>{if(l.length&&S===mine){S.oto=[...l,...S.oto.filter(o=>l.every(x=>dist(x,o)>60))];keep();draw()}});
+    go();
+    if(c.ad)say(`${c.ad} çevresi. Google Haritalar açılıyor.`);
+    else if(c.acc>200)say('Konumun tam net değil, sonuçlar biraz kayabilir. Google Haritalar açılıyor.');
+  }catch(x){say(x.message,true)}
+  b.disabled=false;
+};
+// Dolu: kalanlar içinde hem iyi hem de şu anki sokağa yakın olana geç
+$('dolu').onclick=()=>{
+  const p=cur();p.dolu=true;let best=-1,bs=-1e9;
+  S.sok.forEach((x,i)=>{if(x.dolu)return;const s=(x.score??0)-dist(p,x)/20;if(s>bs){bs=s;best=i}});
+  if(best<0){keep();draw();return say(S.oto.length?'Listedeki sokaklar bitti. Aşağıdaki otoparklardan birini seç.':'Listedeki sokaklar bitti. Yeniden aramak için üstteki düğmeye bas.',true)}
+  S.i=best;go();
+};
+$('buldum').onclick=async()=>{
+  const p=cur(),b=$('buldum');b.disabled=true;let k=p,ad=p.ad;
+  try{const g=await locate();k=g;if(dist(g,p)>150)ad=p.ad+' yakını'}catch{}
+  spots=spots.filter(x=>dist(x,k)>25);spots.unshift({lat:k.lat,lon:k.lon,ad,t:Date.now()});spots=spots.slice(0,100);
+  say(save('spots',spots)?'Kaydedildi. Bu çevrede bir dahaki aramada öne çıkar.':'Bu tarayıcı kayda izin vermiyor, gizli sekmede olabilirsin.');b.disabled=false;draw();
+};
+const son=load('son',null);
+if(son&&Date.now()-son.t<3*3600e3&&son.sok?.length){S=son;say('Son araman duruyor. Yer yoksa "Dolu, sıradaki"ye bas.')}
+draw();
+addEventListener('load',()=>S&&draw());
+}
+</script></body></html>
