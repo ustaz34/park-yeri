@@ -30,6 +30,7 @@ li>button{background:none;color:var(--ink);justify-content:space-between;text-al
 li small{display:block;font-weight:400;color:var(--mut);font-size:14px}li span:last-child{flex:none;color:var(--link)}
 li.dolu{opacity:.55}li.dolu b{text-decoration:line-through}
 .pin{background:var(--blue);color:#fff;border:2px solid #fff;border-radius:7px;font:700 14px/22px system-ui;text-align:center}.pin.on{background:#c2410c}
+ol{padding-left:24px;margin:10px 0 16px}ol li{border:0;padding:4px 0}
 [hidden]{display:none!important}
 </style></head><body>
 <header><div class="in"><h1>Park yeri bul</h1>
@@ -38,6 +39,12 @@ li.dolu{opacity:.55}li.dolu b{text-decoration:line-through}
 <button id="go">Beni ara sokağa götür</button></form></div></header>
 <main>
 <p id="msg" role="status" aria-live="polite">Basınca en uygun ara sokağı seçer ve Google Haritalar'da tarifi açar.</p>
+<section id="izin" hidden>
+<h2 id="izinAd"></h2><ol id="izinL"></ol>
+<a class="btn pri" id="disari" hidden></a>
+<div class="row"><button class="sec" id="tekrar">Tekrar dene</button><button class="sec" id="kopya">Linki kopyala</button></div>
+<p class="mut">Konum açmadan da olur: yukarıya bulunduğun ya da gideceğin yeri yazıp düğmeye bas.</p>
+</section>
 <section id="res" hidden>
 <h2 id="ad"></h2><p class="mut" id="neden"></p>
 <a class="btn pri" id="tarif">Tarifi aç</a>
@@ -155,11 +162,38 @@ async function ispark(c){
    .filter(x=>x.d<=1200&&x.bos>0&&x.open!==0).sort((a,b)=>a.d-b.d).slice(0,5)
    .map(x=>({...x,why:`${walk(x.d)} dk yürüme, ${x.yol?'yol üstü, ':''}şu an ${x.bos} boş yer`}));
 }
-const locate=()=>new Promise((ok,no)=>{
-  if(!navigator.geolocation)return no(Error('Bu tarayıcı konum vermiyor. Yukarıya gideceğin yeri yaz.'));
-  navigator.geolocation.getCurrentPosition(p=>ok({lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy}),
-   e=>no(Error(e.code===1?'Konum izni kapalı. Tarayıcıda izin ver ya da yukarıya gideceğin yeri yaz.':'Konumun alınamadı. Tekrar dene ya da yukarıya gideceğin yeri yaz.')),{enableHighAccuracy:true,timeout:12000,maximumAge:15000});
-});
+const pos=o=>new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(p=>ok({lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy}),no,o));
+async function locate(){
+  const hata=(m,k)=>Object.assign(Error(m),{konum:k});
+  if(!navigator.geolocation)throw hata('Bu tarayıcı konum vermiyor.','izin');
+  try{return await pos({enableHighAccuracy:true,timeout:12000,maximumAge:15000})}
+  catch(e){
+    if(e.code===1)throw hata('Telefon bu sayfaya konum vermiyor.','izin');
+    // GPS cevap vermezse baz istasyonu ve wifi ile yaklaşık konum
+    try{return await pos({enableHighAccuracy:false,timeout:15000,maximumAge:120000})}
+    catch(e2){throw hata(e2.code===1?'Telefon bu sayfaya konum vermiyor.':'Konumun bulunamadı.',e2.code===1?'izin':'kapali')}
+  }
+}
+// İzin kutusunu sayfa zorla açtıramaz; telefona göre nereden açılacağını göster
+function yardim(k){
+  const u=navigator.userAgent,ios=/iPhone|iPad|iPod/.test(u)||/Macintosh/.test(u)&&navigator.maxTouchPoints>1,and=/Android/.test(u);
+  const ic=/FBAN|FBAV|Instagram|; wv\)/.test(u)||ios&&!/Safari\//.test(u)&&!navigator.standalone;
+  const crios=/CriOS/.test(u),ad=crios?"Chrome'a":"Safari'ye";
+  let b='Konum iznini aç',l,d='';
+  if(ic&&k==='izin'){
+    b='Sayfa bir uygulamanın içinde açık';
+    l=[`Linki ${ios?"Safari'de":"Chrome'da"} aç.`,'Orada düğmeye bas, izin kutusu çıkınca izin ver.'];
+    d=ios?'x-safari-'+location.href.split('#')[0]:`intent://${location.host+location.pathname}#Intent;scheme=https;package=com.android.chrome;end`;
+    $('disari').textContent=ios?"Safari'de aç":"Chrome'da aç";
+  }else if(ios)l=['iPhone Ayarlar uygulamasını aç.','Gizlilik ve Güvenlik, sonra Konum Servisleri. En üstteki anahtar açık olsun.',`Aynı listede ${crios?'Chrome':'Safari Web Siteleri'} satırına gir, "Uygulamayı Kullanırken" seç.`,...(crios?[]:["Safari'ye dön, adres çubuğundaki sayfa menüsünden Web Sitesi Ayarları'na gir, Konum'u İzin Ver yap."]),`${ad} dönüp "Tekrar dene"ye bas.`];
+  else if(and)l=['Telefonun üst menüsünü indir, Konum açık olsun.',"Chrome'da adresin solundaki simgeye bas, İzinler'e gir ve Konum'u aç.","Konum orada yoksa: telefonun Ayarlar, Uygulamalar, Chrome, İzinler, Konum. \"Uygulama kullanılırken izin ver\" seç.",'Buraya dönüp "Tekrar dene"ye bas.'];
+  else l=['Adresin solundaki simgeye bas.',"Konum'u İzin ver yap.",'"Tekrar dene"ye bas.'];
+  if(k==='kapali'){b='Telefonun konumunu aç';if(!ios&&and)l=l.slice(0,1).concat('Kapalı alandaysan pencere kenarına ya da dışarı çık.',l.at(-1))}
+  $('izinAd').textContent=b;$('izinL').replaceChildren(...l.map(t=>{const x=document.createElement('li');x.textContent=t;return x}));
+  $('disari').hidden=!d;if(d)$('disari').href=d;$('izin').hidden=false;
+}
+$('tekrar').onclick=()=>{$('q').value='';$('f').requestSubmit()};
+$('kopya').onclick=async()=>{try{await navigator.clipboard.writeText(location.href);say('Link kopyalandı. Tarayıcının adres çubuğuna yapıştır.')}catch{say('Kopyalanamadı. Link: '+location.href)}};
 async function geocode(q){
   let hata=0;
   const ara=async f=>{try{return await f()}catch{hata++;return null}};
@@ -195,7 +229,7 @@ const keep=()=>save('son',S);
 function go(){keep();draw();say('Google Haritalar açılıyor. Açılmazsa "Tarifi aç"a bas.');location.href=nav(cur())}
 
 $('f').onsubmit=async e=>{
-  e.preventDefault();const b=$('go'),q=$('q').value.trim();b.disabled=true;
+  e.preventDefault();const b=$('go'),q=$('q').value.trim();b.disabled=true;$('izin').hidden=true;
   try{
     say(q?'Adres aranıyor…':'Konumun alınıyor…');
     const c=q?await geocode(q):await locate();
@@ -212,7 +246,7 @@ $('f').onsubmit=async e=>{
     go();
     if(c.ad)say(`${c.ad} çevresi. Google Haritalar açılıyor.`);
     else if(c.acc>200)say('Konumun tam net değil, sonuçlar biraz kayabilir. Google Haritalar açılıyor.');
-  }catch(x){say(x.message,true)}
+  }catch(x){say(x.message,true);if(x.konum)yardim(x.konum)}
   b.disabled=false;
 };
 // Dolu: kalanlar içinde hem iyi hem de şu anki sokağa yakın olana geç
